@@ -4,6 +4,10 @@ on:
     branches: [ main ]
   pull_request:
 
+# The self-test reads the repository and nothing more.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Lint & self-test
@@ -11,13 +15,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Installs a released prova, puts it on PATH, and runs the suite in prova.toml. The generated
-      # self-test is hermetic; tests you add that provision a real resource gate on `requires` and
-      # skip cleanly here unless you also stand that resource up (Docker is available on the runner).
+      # The rules that run a tool judge with the version installed here, so the self-test pins each
+      # one rather than taking what the runner image ships: the image moves under a branch that did
+      # not change (it ships ShellCheck 0.9, which rejects a line 0.11 accepts). Bump these
+      # deliberately, together with the versions the README says the package is tested against.
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.8"
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.0
+
+      - name: Install ShellCheck
+        env:
+          SHELLCHECK_VERSION: v0.11.0
+        run: |
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.$(uname -m).tar.xz" \
+            | tar -xJ -C /tmp
+          sudo install -m 0755 "/tmp/shellcheck-${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck
+          shellcheck --version
+
+      # Installs a released prova, puts it on PATH, and runs the suite through the ci profile, whose
+      # must_run fails the run if the runner lacks a tool the rules' cases need, rather than letting
+      # those cases skip green.
       - name: Run the package's self-test
         uses: prova-rs/run-action@v1
+        with:
+          profile: ci
 
       # prova is now on PATH — check the package conforms to the namespacing grammar.
       - name: Lint the package
         run: prova package lint init.lua
-
