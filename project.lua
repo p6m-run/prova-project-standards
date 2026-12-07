@@ -269,6 +269,33 @@ function M.proof_files(project, suffix)
 	return found
 end
 
+--- Fails unless the manifest declares each of `legs` as a profile: the one body of every
+--- language's quality-legs rule, so `prova run quality` means the same thing in every repository.
+function M.expect_quality_legs(t, project, legs)
+	local m = project.manifest
+	if not m then
+		return M.no_manifest(t)
+	end
+	local profiles = m.profiles or {}
+	t:expect_all(function()
+		for _, leg in ipairs(legs) do
+			t:expect(profiles[leg] ~= nil, ("[profiles.%s] is declared"):format(leg)):is_true()
+		end
+	end)
+end
+
+--- A proof file's code with Lua comment lines and all whitespace removed, so a rule can look for
+--- an argv literal such as `"cargo","clippy"` without being fooled by a commented-out gate.
+function M.flat_code(project, f)
+	local code = {}
+	for line in ((read_or_nil(path.join(project.root, f)) or "") .. "\n"):gmatch("(.-)\n") do
+		if not line:match("^%s*%-%-") then
+			code[#code + 1] = line
+		end
+	end
+	return (table.concat(code, "\n"):gsub("%s+", ""))
+end
+
 --- A rule's skip when the project has no manifest to judge.
 function M.no_manifest(t)
 	return t:skip("no prova manifest yet — see prova-suite/manifest")
