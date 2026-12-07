@@ -9,13 +9,13 @@ jobs:
     name: Lint & self-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@v4
 
       # Installs a released prova, puts it on PATH, and runs the suite through the ci profile, whose
       # must_run fails the run if the runner lacks a tool the rules' cases need, rather than letting
       # those cases skip green.
       - name: Run the package's self-test
-        uses: prova-rs/run-action@eb5f01a454eba8504eb37c2fce4b37917fbb466f # v1.0.54
+        uses: prova-rs/run-action@v1
         with:
           profile: ci
 
