@@ -339,6 +339,8 @@ local POLYGLOT_CASES = {
 	{ id = "go/lint-gated", broke = "no lint proof", edits = { ["proofs/quality/golangci.prova.lua"] = false } },
 	{ id = "go/lint-gated", broke = "golangci-lint told never to fail",
 		edits = { ["proofs/quality/golangci.prova.lua"] = GOLANGCI_PROOF:gsub('"%./%.%.%."', '"--issues-exit-code=0", "./..."') } },
+	{ id = "go/lint-gated", broke = "golangci-lint told never to fail, as two arguments",
+		edits = { ["proofs/quality/golangci.prova.lua"] = GOLANGCI_PROOF:gsub('"%./%.%.%."', '"--issues-exit-code", "0", "./..."') } },
 	{ id = "go/lint-gated", broke = "the gate commented out",
 		edits = { ["proofs/quality/golangci.prova.lua"] = "-- " .. GOLANGCI_PROOF:gsub("\n", "\n-- ") } },
 	{ id = "go/no-blanket-nolint", broke = "a bare //nolint", edits = { ["main.go"] = GO_MAIN:gsub("func main%(%) {", "func main() { //nolint") } },

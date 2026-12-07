@@ -47,7 +47,8 @@ end
 function M.lint_gated(project)
 	for _, f in ipairs(p.proof_files(project, ".lua")) do
 		local flat = p.flat_code(project, f)
-		local golangci = flat:find('"golangci-lint","run"', 1, true) and not flat:find("--issues-exit-code=0", 1, true)
+		local silenced = flat:find("--issues-exit-code=0", 1, true) or flat:find('"--issues-exit-code","0"', 1, true)
+		local golangci = flat:find('"golangci-lint","run"', 1, true) and not silenced
 		if golangci or flat:find('"staticcheck"', 1, true) then
 			return true, f
 		end
