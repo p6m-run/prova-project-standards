@@ -242,7 +242,14 @@ end)
 
 -- ── Go, shell and Helm: a project with a module, a script and a chart ──────────────────────────
 
-local GO_MOD = "module example.com/demo\n\ngo 1.21\n"
+local GO_MOD = "module example.com/demo\n\ngo 1.22\n"
+-- The quality leg's Go lint gate, as go/lint-gated looks for it.
+local GOLANGCI_PROOF = [[
+prova.test("golangci-lint is clean", { switch = "quality" }, function(t)
+	local r = shell.run({ "golangci-lint", "run", "./..." }, { cwd = prova.root, merge_stderr = true })
+	t:expect(r.code, r.stdout):equals(0)
+end)
+]]
 local GO_MAIN = 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("ok")\n}\n'
 -- Only `go vet` as linux sees this file, so it is how `goos` is proven to reach the rule.
 local GO_LINUX_ONLY = '//go:build linux\n\npackage main\n\nimport "fmt"\n\nfunc linuxOnly() {\n\tfmt.Printf("%d\\n", "not a number")\n}\n'
@@ -254,6 +261,7 @@ local CONFIGMAP_TEST = "suite: configmap\ntemplates:\n  - configmap.yaml\ntests:
 local POLYGLOT = {
 	["go.mod"] = GO_MOD,
 	["main.go"] = GO_MAIN,
+	["proofs/quality/golangci.prova.lua"] = GOLANGCI_PROOF,
 	["scripts/run.sh"] = '#!/usr/bin/env bash\nset -euo pipefail\necho "ok"\n',
 	["chart/Chart.yaml"] = CHART,
 	["chart/values.yaml"] = "replicas: 1\n",
@@ -277,7 +285,8 @@ local function polyglot(t, edits, name)
 	return project(t, files, name or "polyglot")
 end
 
-local POLYGLOT_RULES = { "go/vet-clean", "go/mod-tidy", "go/gofmt", "shell/syntax", "shell/shellcheck",
+local POLYGLOT_RULES = { "go/toolchain-floor", "go/quality-legs", "go/lint-gated", "go/no-blanket-nolint",
+	"go/vet-clean", "go/mod-tidy", "go/gofmt", "shell/syntax", "shell/shellcheck",
 	"helm/lint", "helm/template-tests", "helm/tests-not-packaged", "helm/dependencies-locked", "helm/ignores-packages" }
 local TOOL = { ["go/vet-clean"] = "go", ["go/mod-tidy"] = "go", ["go/gofmt"] = "gofmt",
 	["shell/syntax"] = "bash", ["shell/shellcheck"] = "shellcheck", ["helm/lint"] = "helm" }
@@ -323,6 +332,20 @@ for _, id in ipairs(POLYGLOT_RULES) do
 end
 
 local POLYGLOT_CASES = {
+	{ id = "go/toolchain-floor", broke = "no go directive, which Go reads as 1.16",
+		edits = { ["go.mod"] = "module example.com/demo\n" } },
+	{ id = "go/toolchain-floor", broke = "go 1.21, below the floor", edits = { ["go.mod"] = "module example.com/demo\n\ngo 1.21\n" } },
+	{ id = "go/quality-legs", broke = "no ut leg", edits = { [".prova/prova.toml"] = NO_UT } },
+	{ id = "go/lint-gated", broke = "no lint proof", edits = { ["proofs/quality/golangci.prova.lua"] = false } },
+	{ id = "go/lint-gated", broke = "golangci-lint told never to fail",
+		edits = { ["proofs/quality/golangci.prova.lua"] = GOLANGCI_PROOF:gsub('"%./%.%.%."', '"--issues-exit-code=0", "./..."') } },
+	{ id = "go/lint-gated", broke = "golangci-lint told never to fail, as two arguments",
+		edits = { ["proofs/quality/golangci.prova.lua"] = GOLANGCI_PROOF:gsub('"%./%.%.%."', '"--issues-exit-code", "0", "./..."') } },
+	{ id = "go/lint-gated", broke = "the gate commented out",
+		edits = { ["proofs/quality/golangci.prova.lua"] = "-- " .. GOLANGCI_PROOF:gsub("\n", "\n-- ") } },
+	{ id = "go/no-blanket-nolint", broke = "a bare //nolint", edits = { ["main.go"] = GO_MAIN:gsub("func main%(%) {", "func main() { //nolint") } },
+	{ id = "go/no-blanket-nolint", broke = "//nolint:all", edits = { ["main.go"] = GO_MAIN:gsub("func main%(%) {", "func main() { //nolint:all // later") } },
+	{ id = "go/no-blanket-nolint", broke = "//nolint:all among named linters", edits = { ["main.go"] = GO_MAIN:gsub("func main%(%) {", "func main() { //nolint:errcheck,all") } },
 	{ id = "go/vet-clean", broke = "a Printf verb that does not match its argument",
 		edits = { ["main.go"] = GO_MAIN:gsub('fmt%.Println%("ok"%)', 'fmt.Printf("%%d\\n", "x")') } },
 	{ id = "go/vet-clean", broke = "a vet error only linux builds see, with goos = linux",
@@ -364,6 +387,26 @@ prova.test("go/vet-clean ignores linux-only files unless goos says linux", { req
 		return t:skip("on a linux host the file is always vetted")
 	end
 	t:expect(#judge("go/vet-clean", root).failures):equals(0)
+end)
+
+prova.test("go/no-blanket-nolint leaves a named linter with its reason alone", function(t)
+	local root = polyglot(t, { ["main.go"] = GO_MAIN:gsub("func main%(%) {", "func main() { //nolint:errcheck // the write is best effort") })
+	t:expect(#judge("go/no-blanket-nolint", root).failures):equals(0)
+end)
+
+prova.test("go/no-blanket-nolint does not judge vendored code", function(t)
+	local root = polyglot(t, { ["vendor/example.com/x/x.go"] = "package x //nolint\n" })
+	t:expect(#judge("go/no-blanket-nolint", root).failures):equals(0)
+end)
+
+prova.test("go/lint-gated accepts staticcheck", function(t)
+	local root = polyglot(t, { ["proofs/quality/golangci.prova.lua"] = GOLANGCI_PROOF:gsub('"golangci%-lint", "run"', '"staticcheck"') })
+	t:expect(#judge("go/lint-gated", root).failures):equals(0)
+end)
+
+prova.test_each("go/toolchain-floor accepts go {v}", { { v = "1.22" }, { v = "1.22.3" }, { v = "1.27.3" } }, function(t, case)
+	local root = polyglot(t, { ["go.mod"] = "module example.com/demo\n\ngo " .. case.v .. "\n" })
+	t:expect(#judge("go/toolchain-floor", root).failures):equals(0)
 end)
 
 prova.test("helm/template-tests does not ask partials or NOTES.txt for tests", function(t)

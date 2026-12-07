@@ -73,10 +73,13 @@ standards.defaults = {
 	-- Feature resolvers a workspace may pin. "1" is what cargo silently uses in a virtual workspace
 	-- that names none.
 	resolvers = { "2", "3" },
-	-- The profiles `prova init rust-project` renders, which every Cargo project must keep declared.
+	-- The profiles `prova init rust-project` renders, which every Cargo and Go project must keep declared.
 	quality_legs = { "quality", "ut", "all" },
 	-- Where the quality ratchet keeps its committed floor.
 	baseline = ".prova/baselines/quality.json",
+	-- The oldest Go language version a module's `go` directive may name. 1.22 is where each loop
+	-- iteration gets its own variable; a module below it still shares one.
+	go_floor = "1.22",
 	-- Lints that must never be switched off wholesale.
 	blanket_allows = { "warnings", "unused", "clippy::all", "clippy::correctness", "clippy::suspicious" },
 	-- The ShellCheck severity scripts must be clean at. "style" is the strictest: it includes info,
@@ -112,6 +115,9 @@ standards.unpinned_dependencies = BY_PROFILE["prova-suite"].unpinned_dependencie
 standards.edition_findings = BY_PROFILE.cargo.edition_findings
 standards.blanket_allows = BY_PROFILE.cargo.blanket_allows
 standards.clippy_gated = BY_PROFILE.cargo.clippy_gated
+standards.go_directive = BY_PROFILE.go.go_directive
+standards.blanket_nolints = BY_PROFILE.go.blanket_nolints
+standards.lint_gated = BY_PROFILE.go.lint_gated
 
 local trim = p.trim
 

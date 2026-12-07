@@ -58,13 +58,7 @@ end
 --- comments and whitespace removed.
 function M.clippy_gated(project)
 	for _, f in ipairs(p.proof_files(project, ".lua")) do
-		local code = {}
-		for line in ((read_or_nil(path.join(project.root, f)) or "") .. "\n"):gmatch("(.-)\n") do
-			if not line:match("^%s*%-%-") then
-				code[#code + 1] = line
-			end
-		end
-		local flat = table.concat(code, "\n"):gsub("%s+", "")
+		local flat = p.flat_code(project, f)
 		if flat:find('"cargo","clippy"', 1, true) and flat:find('"-D","warnings"', 1, true) then
 			return true, f
 		end
@@ -121,16 +115,7 @@ M.rules = {
 		title = "the suite declares the standard quality legs",
 		why = "one bar across the org means `prova run quality` means the same thing in every repository; `prova init rust-project` renders these legs",
 		check = function(t, c)
-			local m = c.project.manifest
-			if not m then
-				return p.no_manifest(t)
-			end
-			local profiles = m.profiles or {}
-			t:expect_all(function()
-				for _, leg in ipairs(c.cfg.quality_legs) do
-					t:expect(profiles[leg] ~= nil, ("[profiles.%s] is declared"):format(leg)):is_true()
-				end
-			end)
+			p.expect_quality_legs(t, c.project, c.cfg.quality_legs)
 		end,
 	},
 

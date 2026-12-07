@@ -67,6 +67,18 @@ that runs sh, bash, dash or ksh. `shell_files` is for the rest, such as a `.bash
 that finds nothing fails `shell/syntax` and `shell/shellcheck`, so a renamed directory cannot
 quietly shrink what is checked.
 
+Scripts and charts are found by reading the tree, not by `git ls-files`: `check {}` runs while prova
+collects tests, where no process may run. So the walk does not read `.gitignore`, and an untracked,
+extensionless script with a shell shebang (an installer downloaded into a scratch directory, say) is
+judged too. Only build output and vendored trees (`target/`, `node_modules/`, `vendor/`, `.git/`,
+`.jj/`, `.prova/var/`) are left out.
+
+**This package owns the generic checks.** A project that adopts the go, shell or helm profiles should
+delete its own `go vet`, `go mod tidy`, `gofmt`, `bash -n`, `shellcheck` and `helm lint` proofs:
+running them twice doubles the CI time, splits one failure across two names, and leaves two lists of
+files to drift apart. Keep only what is the project's own: its test suites (adopted through
+`junit.verify`), checks only it has, and its black-box proofs.
+
 | Rule | Profile | Fails when |
 |---|---|---|
 | `repo/readme` | repo | no `README.md`, or an empty one |
@@ -85,6 +97,10 @@ quietly shrink what is checked.
 | `cargo/no-blanket-allows` | cargo | `#![allow(warnings)]`, `allow(unused)`, `allow(clippy::all)` and similar in source |
 | `cargo/quality-baseline` | cargo | no committed `.prova/baselines/quality.json` |
 | `cargo/formatted` | cargo | `cargo fmt --all --check` fails (needs cargo) |
+| `go/toolchain-floor` | go | `go.mod` has no `go` directive (Go reads it as 1.16), or names one below 1.22 |
+| `go/quality-legs` | go | `[profiles.quality]`, `[profiles.ut]` or `[profiles.all]` missing |
+| `go/lint-gated` | go | no proof runs `golangci-lint run` (without `--issues-exit-code=0`) or `staticcheck` |
+| `go/no-blanket-nolint` | go | a bare `//nolint`, or one naming `all`, in Go source outside `vendor/` |
 | `go/vet-clean` | go | `go vet ./...` fails, as `goos` when set (needs go) |
 | `go/mod-tidy` | go | `go mod tidy -diff` reports a change (needs go) |
 | `go/gofmt` | go | `gofmt -l` names a file outside `vendor/` and `testdata/` (needs gofmt) |
