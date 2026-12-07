@@ -109,11 +109,15 @@ red again, so debt carries a date instead of living forever.
 
 ## Raising the bar
 
-Change a floor in `standards.defaults` or add a `rule{}` in `init.lua`, add a case to the self-test
+Change a floor in `standards.defaults` or add a rule to `rules/<profile>.lua`, add a case to the self-test
 that the new rule fails, release, and move the `v1` tag. Every adopting project answers on its next
 run. Consumers that need to refresh a moved tag pass `-U` (tag pins are cached as immutable).
 
 ## Develop
+
+`init.lua` is the public API: the defaults, profile detection, waivers and `check`. `project.lua`
+reads the project once per check. Each profile's rules, and the helpers only they use, live in
+`rules/<profile>.lua`.
 
 ```bash
 prova                        # the self-test: hermetic, a second or two
