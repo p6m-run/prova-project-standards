@@ -45,8 +45,21 @@ project has no README); the ritual turns the baseline green.
 
 ## The bar
 
-Profiles are detected from what is on disk. `profiles = { ... }` adds to the detected set; it
-never removes one.
+Profiles are detected from what is on disk: `Cargo.toml` for `cargo`, a root `go.mod` for `go`,
+any `*.sh` for `shell`, and any `Chart.yaml` up to three directories down for `helm` (a chart's own
+subcharts are judged with it). `profiles = { ... }` adds to the detected set; it never removes one.
+
+Two options describe the project rather than the bar:
+
+```lua
+require("project-standards").check {
+  goos        = "linux",                                 -- vet a module that only builds there
+  shell_files = { "dev/entrypoint", "files/bin/*" },     -- scripts with no .sh, as paths or globs
+}
+```
+
+A `shell_files` entry that finds nothing fails `shell/syntax` and `shell/shellcheck`, so a renamed
+directory cannot quietly shrink what is checked.
 
 | Rule | Profile | Fails when |
 |---|---|---|
@@ -66,6 +79,15 @@ never removes one.
 | `cargo/no-blanket-allows` | cargo | `#![allow(warnings)]`, `allow(unused)`, `allow(clippy::all)` and similar in source |
 | `cargo/quality-baseline` | cargo | no committed `.prova/baselines/quality.json` |
 | `cargo/formatted` | cargo | `cargo fmt --all --check` fails (needs cargo) |
+| `go/vet-clean` | go | `go vet ./...` fails, as `goos` when set (needs go) |
+| `go/mod-tidy` | go | `go mod tidy -diff` reports a change (needs go) |
+| `go/gofmt` | go | `gofmt -l` names a file outside `vendor/` and `testdata/` (needs gofmt) |
+| `shell/syntax` | shell | a script fails `bash -n`, or a `shell_files` entry finds nothing (needs bash) |
+| `shell/shellcheck` | shell | a script has a ShellCheck finding at `style`, or a `shell_files` entry finds nothing (needs shellcheck) |
+| `helm/lint` | helm | `helm lint` fails on a chart (needs helm) |
+| `helm/template-tests` | helm | a template other than a `_` partial or `NOTES.txt` has no `tests/<template>_test.yaml` |
+| `helm/tests-not-packaged` | helm | a chart has `tests/` and its `.helmignore` does not name it |
+| `helm/dependencies-locked` | helm | a chart declares dependencies and has no `Chart.lock` |
 
 Every failure prints the rule's reason. `prova --tags standards` runs only these; `--tags static`
 runs the ones that never compile.
@@ -93,11 +115,12 @@ run. Consumers that need to refresh a moved tag pass `-U` (tag pins are cached a
 ## Develop
 
 ```bash
-prova                        # the self-test: hermetic, ~0.3s
+prova                        # the self-test: hermetic, a second or two
 prova package lint init.lua  # the namespacing grammar
 ```
 
 The self-test runs every rule against a compliant synthetic project and against one broken in
-exactly one way, and ends by holding this package to its own standards.
+exactly one way, and ends by holding this package to its own standards. The cases for rules that
+run a tool (cargo, go, gofmt, bash, shellcheck, helm) skip, visibly, where it is not installed.
 
 MIT licensed.

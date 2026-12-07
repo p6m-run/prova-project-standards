@@ -22,6 +22,16 @@
 --   cargo         any Cargo project: edition, resolver, target/ ignored, the quality legs and
 --                 their committed floor, clippy gated at -D warnings, no blanket allows,
 --                 formatted
+--   go            a go.mod at the root: go vet clean, go.mod tidy, gofmt clean
+--   shell         any *.sh, or the files `shell_files` names: every script parses and is
+--                 shellcheck-clean at style
+--   helm          any Chart.yaml: helm lint clean, a unit test per template, the tests kept
+--                 out of the package, dependencies locked
+--
+-- Two options describe the project rather than the bar: `goos` vets a module as that platform
+-- (for code that only builds there), and `shell_files` names scripts with no `.sh`, as paths or
+-- globs. A configured entry that finds nothing fails, so a renamed directory cannot quietly shrink
+-- what is checked.
 --
 -- The bar is calibrated to `prova init rust-project`: a fresh retrofit passes every rule except
 -- `cargo/quality-baseline`, which goes green after the first-run ritual
@@ -67,6 +77,9 @@ standards.defaults = {
 	baseline = ".prova/baselines/quality.json",
 	-- Lints that must never be switched off wholesale.
 	blanket_allows = { "warnings", "unused", "clippy::all", "clippy::correctness", "clippy::suspicious" },
+	-- The ShellCheck severity scripts must be clean at. "style" is the strictest: it includes info,
+	-- where SC2086 (an unquoted expansion) lives.
+	shellcheck_severity = "style",
 }
 
 -- ── Reading the project ─────────────────────────────────────────────────────────────────────────
@@ -102,6 +115,8 @@ end
 
 --- Build output and vendored trees no rule judges.
 local NOT_SOURCE = { "/target/", "/.git/", "/.jj/", "/node_modules/", "/vendor/", "/.prova/var/" }
+
+local GLOB_CHARS = "[%*%?%[]"
 
 local function is_source(relpath)
 	for _, fragment in ipairs(NOT_SOURCE) do
@@ -173,12 +188,74 @@ local function crate_manifests(root, cargo)
 	return out
 end
 
---- Everything the rules read, gathered once per check.
+--- Chart directories in the project, project-relative and sorted: a `Chart.yaml` at the root or up
+--- to three directories down, leaving out a chart's own subcharts (`<chart>/charts/<name>`), which
+--- `helm lint` judges with their parent.
+function standards.charts(root)
+	local found, seen = {}, {}
+	for _, pattern in ipairs({ "Chart.yaml", "*/Chart.yaml", "*/*/Chart.yaml", "*/*/*/Chart.yaml" }) do
+		for _, p in ipairs(fs.glob(root, pattern)) do
+			local dir = path.dirname(rel(root, p))
+			if dir == "" then
+				dir = "."
+			end
+			local parent = dir:match("^(.*)/charts/[^/]+$") or (dir:match("^charts/[^/]+$") and ".")
+			local subchart = parent and fs.exists(path.join(root, parent, "Chart.yaml"))
+			if is_source(dir .. "/") and not subchart and not seen[dir] then
+				seen[dir] = true
+				found[#found + 1] = dir
+			end
+		end
+	end
+	table.sort(found)
+	return found
+end
+
+--- The shell scripts to judge: every `*.sh` outside build output, plus what `configured` names
+--- (paths, or globs for scripts with no extension). Returns the files, project-relative and sorted,
+--- and the configured entries that found nothing.
+---@return string[] files, string[] missing
+function standards.shell_files(root, configured)
+	local files, seen, missing = {}, {}, {}
+	local function add(p)
+		local r = rel(root, p)
+		if is_source(r) and not seen[r] then
+			seen[r] = true
+			files[#files + 1] = r
+		end
+	end
+	for _, p in ipairs(fs.glob(root, "**/*.sh")) do
+		add(p)
+	end
+	for _, entry in ipairs(configured or {}) do
+		if entry:find(GLOB_CHARS) then
+			local matched = fs.glob(root, entry)
+			if #matched == 0 then
+				missing[#missing + 1] = entry .. " (a glob that matches nothing)"
+			end
+			for _, p in ipairs(matched) do
+				add(p)
+			end
+		elseif fs.exists(path.join(root, entry)) then
+			add(path.join(root, entry))
+		else
+			missing[#missing + 1] = entry .. " (not found)"
+		end
+	end
+	table.sort(files)
+	return files, missing
+end
+
+--- Everything the rules read, gathered once per check. `opts` carries what describes the project:
+--- `goos` and `shell_files`.
 ---@param root string|nil
-function standards.project(root)
+---@param opts table|nil
+function standards.project(root, opts)
+	opts = opts or {}
 	root = path.normalize(root or prova.root)
 	local cargo = decode_toml(read_or_nil(path.join(root, "Cargo.toml")))
 	local manifest_rel, manifest = find_manifest(root)
+	local shell, shell_missing = standards.shell_files(root, opts.shell_files)
 	return {
 		root = root,
 		cargo = cargo,
@@ -186,6 +263,10 @@ function standards.project(root)
 		manifest_rel = manifest_rel,
 		manifest = manifest,
 		gitignore = read_or_nil(path.join(root, ".gitignore")),
+		goos = opts.goos,
+		shell = shell,
+		shell_missing = shell_missing,
+		charts = standards.charts(root),
 	}
 end
 
@@ -567,11 +648,212 @@ rule({
 	end,
 })
 
+-- Profile: go — a Go module at the root.
+
+--- A tool's run, as a rule judges it: the command line and everything it printed.
+local function ran(r, argv)
+	return table.concat(argv, " ") .. "\n" .. (r.stdout or "")
+end
+
+rule({
+	id = "go/vet-clean",
+	profile = "go",
+	title = "go vet is clean",
+	why = "vet finds what compiles and is still wrong: a Printf verb that does not match its argument, a copied lock, an unreachable branch. Set `goos` for a module that only builds for one platform, or vet skips those files",
+	requires = { "go" },
+	compiles = true,
+	check = function(t, c)
+		local argv = { "go", "vet", "./..." }
+		local env = c.project.goos and { GOOS = c.project.goos } or nil
+		local r = shell.run(argv, { cwd = c.project.root, env = env, merge_stderr = true, timeout = "600s" })
+		local label = (c.project.goos and ("GOOS=" .. c.project.goos .. " ") or "") .. ran(r, argv)
+		t:expect(r.code, label):equals(0)
+	end,
+})
+
+rule({
+	id = "go/mod-tidy",
+	profile = "go",
+	title = "go.mod and go.sum are tidy",
+	why = "an untidy go.mod names modules nothing imports or misses ones something does, so the next `go mod tidy` rewrites it inside an unrelated change",
+	requires = { "go" },
+	compiles = true,
+	check = function(t, c)
+		local argv = { "go", "mod", "tidy", "-diff" }
+		local r = shell.run(argv, { cwd = c.project.root, merge_stderr = true, timeout = "300s" })
+		t:expect(r.code, "run `go mod tidy`:\n" .. ran(r, argv)):equals(0)
+	end,
+})
+
+rule({
+	id = "go/gofmt",
+	profile = "go",
+	title = "Go source is gofmt-clean",
+	why = "unchecked formatting drifts until one `gofmt -w` rewrites files nobody touched, and the real change hides in that diff",
+	requires = { "gofmt" },
+	compiles = true,
+	check = function(t, c)
+		local argv = { "gofmt", "-l", "." }
+		local r = shell.run(argv, { cwd = c.project.root, merge_stderr = true, timeout = "120s" })
+		t:expect(r.code, ran(r, argv)):equals(0)
+		local unformatted = {}
+		for line in (r.stdout or ""):gmatch("[^\n]+") do
+			local f = trim(line):gsub("^%./", "")
+			if is_source(f) and not ("/" .. f):find("/testdata/", 1, true) then
+				unformatted[#unformatted + 1] = f
+			end
+		end
+		t:expect(#unformatted, "run `gofmt -w` on:\n  " .. table.concat(unformatted, "\n  ")):equals(0)
+	end,
+})
+
+-- Profile: shell — scripts, whether named *.sh or listed in `shell_files`.
+
+--- Fails when a configured shell entry found nothing: a renamed directory must not quietly shrink
+--- what is checked.
+local function shell_entries_found(t, c)
+	t:expect(#c.project.shell_missing, "every configured shell file is there:\n  "
+		.. table.concat(c.project.shell_missing, "\n  ")):equals(0)
+end
+
+rule({
+	id = "shell/syntax",
+	profile = "shell",
+	title = "every shell script parses",
+	why = "a script that does not parse fails only when it runs, which for an install or a hook script is on someone else's machine",
+	requires = { "bash" },
+	compiles = true,
+	check = function(t, c)
+		shell_entries_found(t, c)
+		local broken = {}
+		for _, f in ipairs(c.project.shell) do
+			local r = shell.run({ "bash", "-n", f }, { cwd = c.project.root, merge_stderr = true, timeout = "30s" })
+			if r.code ~= 0 then
+				broken[#broken + 1] = f .. ": " .. trim(r.stdout or "")
+			end
+		end
+		t:expect(#broken, "bash -n:\n  " .. table.concat(broken, "\n  ")):equals(0)
+	end,
+})
+
+rule({
+	id = "shell/shellcheck",
+	profile = "shell",
+	title = "every shell script is shellcheck-clean",
+	why = "shellcheck catches what review misses in shell (an unquoted expansion that splits a path, a `cd` whose failure is ignored), and each one is a bug that waits for the input that triggers it",
+	requires = { "shellcheck" },
+	compiles = true,
+	check = function(t, c)
+		shell_entries_found(t, c)
+		local argv = { "shellcheck", "--severity=" .. c.cfg.shellcheck_severity, "--format=gcc" }
+		for _, f in ipairs(c.project.shell) do
+			argv[#argv + 1] = f
+		end
+		local r = shell.run(argv, { cwd = c.project.root, merge_stderr = true, timeout = "300s" })
+		t:expect(r.code, ran(r, argv)):equals(0)
+	end,
+})
+
+-- Profile: helm — every chart in the project.
+
+--- A template's name without its directory or extension: what its test file is named after.
+local function stem(p)
+	return (p:match("([^/]+)$"):gsub("%.[^.]+$", ""))
+end
+
+rule({
+	id = "helm/lint",
+	profile = "helm",
+	title = "every chart is helm lint clean",
+	why = "lint catches a chart that renders invalid or incomplete objects before an install does; a chart with dependencies needs them fetched first (`helm dependency build`)",
+	requires = { "helm" },
+	compiles = true,
+	check = function(t, c)
+		local failed = {}
+		for _, dir in ipairs(c.project.charts) do
+			local r = shell.run({ "helm", "lint", dir }, { cwd = c.project.root, merge_stderr = true, timeout = "120s" })
+			if r.code ~= 0 then
+				failed[#failed + 1] = dir .. ":\n" .. (r.stdout or "")
+			end
+		end
+		t:expect(#failed, "helm lint:\n" .. table.concat(failed, "\n")):equals(0)
+	end,
+})
+
+rule({
+	id = "helm/template-tests",
+	profile = "helm",
+	title = "every chart template has a unit test",
+	why = "a template nobody renders in a test is one whose every branch is checked only by an install; one `tests/<template>_test.yaml` per template keeps each rendering decision pinned",
+	check = function(t, c)
+		local untested = {}
+		for _, dir in ipairs(c.project.charts) do
+			local tested = {}
+			for _, p in ipairs(fs.glob(path.join(c.project.root, dir), "tests/**/*_test.yaml")) do
+				tested[(p:match("([^/]+)_test%.yaml$"))] = true
+			end
+			for _, p in ipairs(fs.glob(path.join(c.project.root, dir), "templates/**/*")) do
+				local name = p:match("([^/]+)$")
+				local is_template = name:match("%.ya?ml$") or name:match("%.tpl$")
+				if is_template and not name:match("^_") and not tested[stem(p)] then
+					local tests = dir == "." and "tests" or (dir .. "/tests")
+					untested[#untested + 1] = ("%s has no %s/%s_test.yaml"):format((rel(c.project.root, p):gsub("^%./", "")), tests, stem(p))
+				end
+			end
+		end
+		table.sort(untested)
+		t:expect(#untested, "add a helm-unittest suite for:\n  " .. table.concat(untested, "\n  ")):equals(0)
+	end,
+})
+
+rule({
+	id = "helm/tests-not-packaged",
+	profile = "helm",
+	title = "chart unit tests stay out of the package",
+	why = "`helm package` ships everything `.helmignore` does not name, so without `tests/` there every published chart carries its own test suite to every cluster that installs it",
+	check = function(t, c)
+		local shipped = {}
+		for _, dir in ipairs(c.project.charts) do
+			if fs.exists(path.join(c.project.root, dir, "tests")) then
+				local ignored = false
+				for line in ((read_or_nil(path.join(c.project.root, dir, ".helmignore")) or "") .. "\n"):gmatch("(.-)\n") do
+					ignored = ignored or trim(line):match("^/?tests/?%*?$") ~= nil
+				end
+				if not ignored then
+					shipped[#shipped + 1] = dir .. "/.helmignore"
+				end
+			end
+		end
+		t:expect(#shipped, "add `tests/` to:\n  " .. table.concat(shipped, "\n  ")):equals(0)
+	end,
+})
+
+rule({
+	id = "helm/dependencies-locked",
+	profile = "helm",
+	title = "a chart with dependencies commits its Chart.lock",
+	why = "without the lock, `helm dependency build` resolves each range afresh, so two builds of one commit can package different subcharts",
+	check = function(t, c)
+		local unlocked = {}
+		for _, dir in ipairs(c.project.charts) do
+			local ok, chart = pcall(yaml.decode, read_or_nil(path.join(c.project.root, dir, "Chart.yaml")) or "")
+			local deps = ok and type(chart) == "table" and chart.dependencies
+			if type(deps) == "table" and #deps > 0 and not fs.exists(path.join(c.project.root, dir, "Chart.lock")) then
+				unlocked[#unlocked + 1] = dir .. "/Chart.lock"
+			end
+		end
+		t:expect(#unlocked, "run `helm dependency update` and commit:\n  " .. table.concat(unlocked, "\n  ")):equals(0)
+	end,
+})
+
 -- ── Selecting and running ──────────────────────────────────────────────────────────────────────
 
---- The profiles a project matches, from what is on disk.
-function standards.profiles(root)
+--- The profiles a project matches, from what is on disk. `opts.shell_files` counts as shell.
+---@param root string|nil
+---@param opts table|nil
+function standards.profiles(root, opts)
 	root = root or prova.root
+	opts = opts or {}
 	local found = { "repo" }
 	local has_cargo = fs.exists(path.join(root, "Cargo.toml"))
 	if has_cargo then
@@ -580,6 +862,15 @@ function standards.profiles(root)
 	-- A Cargo project SHOULD have a suite: `prova init rust-project` retrofits one in a command.
 	if has_cargo or find_manifest(root) then
 		found[#found + 1] = "prova-suite"
+	end
+	if fs.exists(path.join(root, "go.mod")) then
+		found[#found + 1] = "go"
+	end
+	if #(opts.shell_files or {}) > 0 or #standards.shell_files(root) > 0 then
+		found[#found + 1] = "shell"
+	end
+	if #standards.charts(root) > 0 then
+		found[#found + 1] = "helm"
 	end
 	return found
 end
@@ -648,7 +939,7 @@ end
 
 --- The keys a project's own suite may pass. Anything else (the floors, the lint list) is the
 --- standards' own, so a repository cannot lower its own bar from inside the check.
-standards.REPO_OPTS = { root = true, label = true, except = true, profiles = true, today = true }
+standards.REPO_OPTS = { root = true, label = true, except = true, profiles = true, today = true, goos = true, shell_files = true }
 
 --- Hold the project to the standards: one test per applicable rule. Call from a proof file.
 ---@param opts table|nil
@@ -665,7 +956,7 @@ function standards.check(opts)
 	table.sort(refused)
 
 	local merged, seen = {}, {}
-	for _, list in ipairs({ standards.profiles(root), opts.profiles or {} }) do
+	for _, list in ipairs({ standards.profiles(root, opts), opts.profiles or {} }) do
 		for _, p in ipairs(list) do
 			if not seen[p] then
 				seen[p] = true
@@ -683,7 +974,7 @@ function standards.check(opts)
 		end
 	end
 
-	local project = standards.project(root)
+	local project = standards.project(root, opts)
 	local cfg = standards.defaults
 	local today = opts.today or os.date("!%Y-%m-%d")
 
@@ -706,7 +997,7 @@ function standards.check(opts)
 		if #refused > 0 then
 			prova.test("the check takes only what describes the project", { tags = { "standards" } }, function(t)
 				t:expect(false, "standards.check does not take: " .. table.concat(refused, ", ")
-					.. " (it takes root, label, except, profiles)"):is_true()
+					.. " (it takes root, label, except, profiles, goos, shell_files)"):is_true()
 			end)
 		end
 		for _, r in ipairs(standards.rules(merged)) do

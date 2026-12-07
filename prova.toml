@@ -16,6 +16,7 @@ prova = ">= 0.30"
 project-standards = { path = "." }
 
 # The self-test is hermetic: the runner promises nothing beyond prova itself. (`cargo/formatted`'s
-# own falsifier needs cargo and skips, visibly, without it.)
+# own falsifier needs cargo, and the go, shell and helm rules' cases need their tools; each skips,
+# visibly, without it.)
 [profiles.ci]
 must_run = []
