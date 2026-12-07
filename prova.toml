@@ -15,8 +15,9 @@ prova = ">= 0.30"
 [dependencies]
 project-standards = { path = "." }
 
-# The self-test is hermetic: the runner promises nothing beyond prova itself. (`cargo/formatted`'s
-# own falsifier needs cargo, and the go, shell and helm rules' cases need their tools; each skips,
-# visibly, without it.)
+# The self-test is hermetic: synthetic projects in a tempdir, no network. The cases for the go,
+# shell and helm rules need those tools, so CI guarantees them here and a runner that lost one fails
+# instead of skipping them green; a bare `prova` on a laptop still skips, visibly, without them.
+# cargo stays out: `cargo/formatted`'s case is the only one that needs it.
 [profiles.ci]
-must_run = []
+must_run = ["go", "gofmt", "bash", "shellcheck", "helm"]
