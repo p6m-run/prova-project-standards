@@ -36,6 +36,10 @@ M.rules = {
 		profile = "helm",
 		title = "every chart template has a unit test",
 		why = "a template nobody renders in a test is one whose every branch is checked only by an install; one `tests/<template>_test.yaml` per template keeps each rendering decision pinned",
+		-- Tests are matched to templates by file stem alone (`configmap.yaml` by any
+		-- `tests/**/configmap_test.yaml`), not by directory: templates/a/x.yaml and templates/b/x.yaml
+		-- are both satisfied by one x_test.yaml. Wrapper charts keep templates flat, so the simpler
+		-- match is deliberate; a chart that nests same-named templates should name them apart.
 		check = function(t, c)
 			local untested = {}
 			for _, dir in ipairs(c.project.charts) do
