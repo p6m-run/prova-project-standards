@@ -26,7 +26,7 @@
 --   shell         any *.sh, or the files `shell_files` names: every script parses and is
 --                 shellcheck-clean at style
 --   helm          any Chart.yaml: helm lint clean, a unit test per template, the tests kept
---                 out of the package, dependencies locked
+--                 out of the package, dependencies locked, packaged archives ignored
 --
 -- Two options describe the project rather than the bar: `goos` vets a module as that platform
 -- (for code that only builds there), and `shell_files` names scripts with no `.sh`, as paths or
@@ -843,6 +843,21 @@ rule({
 			end
 		end
 		t:expect(#unlocked, "run `helm dependency update` and commit:\n  " .. table.concat(unlocked, "\n  ")):equals(0)
+	end,
+})
+
+rule({
+	id = "helm/ignores-packages",
+	profile = "helm",
+	title = "packaged chart archives are ignored",
+	why = "`helm package` writes a `.tgz` beside the chart, and one careless add commits a build artifact that goes stale on the next version bump",
+	check = function(t, c)
+		local covered = false
+		for line in ((c.project.gitignore or "") .. "\n"):gmatch("(.-)\n") do
+			local l = trim(line)
+			covered = covered or l == "*.tgz" or l == "/*.tgz" or l == "**/*.tgz"
+		end
+		t:expect(covered, ".gitignore has a line `*.tgz` (or `/*.tgz`, `**/*.tgz`)"):is_true()
 	end,
 })
 

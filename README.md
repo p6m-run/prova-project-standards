@@ -88,6 +88,7 @@ directory cannot quietly shrink what is checked.
 | `helm/template-tests` | helm | a template other than a `_` partial or `NOTES.txt` has no `tests/<template>_test.yaml` |
 | `helm/tests-not-packaged` | helm | a chart has `tests/` and its `.helmignore` does not name it |
 | `helm/dependencies-locked` | helm | a chart declares dependencies and has no `Chart.lock` |
+| `helm/ignores-packages` | helm | `.gitignore` has no `*.tgz` line (`/*.tgz` and `**/*.tgz` count) |
 
 Every failure prints the rule's reason. `prova --tags standards` runs only these; `--tags static`
 runs the ones that never compile.

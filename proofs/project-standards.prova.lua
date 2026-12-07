@@ -262,6 +262,7 @@ local POLYGLOT = {
 	["chart/templates/_helpers.tpl"] = '{{- define "demo.name" -}}demo{{- end -}}\n',
 	["chart/templates/NOTES.txt"] = "Installed.\n",
 	["chart/tests/configmap_test.yaml"] = CONFIGMAP_TEST,
+	[".gitignore"] = "/target\n*.tgz\n",
 }
 
 --- The compliant polyglot tree with `edits` applied on top.
@@ -277,7 +278,7 @@ local function polyglot(t, edits, name)
 end
 
 local POLYGLOT_RULES = { "go/vet-clean", "go/mod-tidy", "go/gofmt", "shell/syntax", "shell/shellcheck",
-	"helm/lint", "helm/template-tests", "helm/tests-not-packaged", "helm/dependencies-locked" }
+	"helm/lint", "helm/template-tests", "helm/tests-not-packaged", "helm/dependencies-locked", "helm/ignores-packages" }
 local TOOL = { ["go/vet-clean"] = "go", ["go/mod-tidy"] = "go", ["go/gofmt"] = "gofmt",
 	["shell/syntax"] = "bash", ["shell/shellcheck"] = "shellcheck", ["helm/lint"] = "helm" }
 
@@ -319,6 +320,9 @@ local POLYGLOT_CASES = {
 	{ id = "helm/tests-not-packaged", broke = "a .helmignore that ships tests/", edits = { ["chart/.helmignore"] = ".git\n" } },
 	{ id = "helm/tests-not-packaged", broke = "no .helmignore", edits = { ["chart/.helmignore"] = false } },
 	{ id = "helm/dependencies-locked", broke = "dependencies with no Chart.lock", edits = { ["chart/Chart.yaml"] = CHART_WITH_DEP } },
+	{ id = "helm/ignores-packages", broke = "a .gitignore that does not cover *.tgz", edits = { [".gitignore"] = "/target\n" } },
+	{ id = "helm/ignores-packages", broke = "a pattern that only looks like it", edits = { [".gitignore"] = "/target\n# *.tgz\ndemo-*.tgz\n" } },
+	{ id = "helm/ignores-packages", broke = "no .gitignore", edits = { [".gitignore"] = false } },
 }
 
 for _, case in ipairs(POLYGLOT_CASES) do
@@ -340,6 +344,11 @@ end)
 
 prova.test("helm/template-tests does not ask partials or NOTES.txt for tests", function(t)
 	t:expect(#judge("helm/template-tests", polyglot(t)).failures):equals(0)
+end)
+
+prova.test_each("helm/ignores-packages accepts {line}", { { line = "*.tgz" }, { line = "/*.tgz" }, { line = "**/*.tgz" } }, function(t, case)
+	local root = polyglot(t, { [".gitignore"] = "/target\n" .. case.line .. "\n" })
+	t:expect(#judge("helm/ignores-packages", root).failures):equals(0)
 end)
 
 prova.test("helm/dependencies-locked passes a chart whose lock is committed", function(t)
