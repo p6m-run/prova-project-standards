@@ -286,6 +286,28 @@ prova.test("profiles detect go, shell and helm from what is on disk", function(t
 	t:expect(table.concat(standards.profiles(polyglot(t)), ",")):equals("repo,cargo,prova-suite,go,shell,helm")
 end)
 
+prova.test("a script with no extension is found by its shebang", function(t)
+	local root = t:tempdir("shebang")
+	local files = {
+		["README.md"] = "# shebang\n",
+		["bin/tool"] = "#!/usr/bin/env bash\necho ok\n",
+		["bin/posix"] = "#!/bin/sh\necho ok\n",
+		["bin/split"] = "#!/usr/bin/env -S bash -e\necho ok\n",
+		["bin/script.py"] = "#!/usr/bin/env bash\n",
+		["bin/report"] = "#!/usr/bin/env python3\nprint('ok')\n",
+		["Makefile"] = "all:\n\ttrue\n",
+		["LICENSE"] = "MIT\n",
+		["target/debug/build.sh"] = "#!/bin/sh\n",
+		[".git/hooks/pre-commit"] = "#!/bin/sh\nexit 0\n",
+	}
+	for rel, text in pairs(files) do
+		fs.mkdir(path.dirname(path.join(root, rel)))
+		fs.write(path.join(root, rel), text)
+	end
+	t:expect(table.concat((standards.shell_files(root)), ",")):equals("bin/posix,bin/split,bin/tool")
+	t:expect(table.concat(standards.profiles(root), ",")):equals("repo,shell")
+end)
+
 prova.test("a configured shell file list detects the shell profile with no *.sh", function(t)
 	local root = t:tempdir("listed")
 	fs.write(path.join(root, "README.md"), "# listed\n")
@@ -314,6 +336,8 @@ local POLYGLOT_CASES = {
 	{ id = "shell/syntax", broke = "a configured glob that matches nothing",
 		opts = { shell_files = { "bin/*" } } },
 	{ id = "shell/shellcheck", broke = "an unquoted expansion", edits = { ["scripts/run.sh"] = '#!/usr/bin/env bash\necho $1\n' } },
+	{ id = "shell/shellcheck", broke = "an unquoted expansion in a script with no extension", edits = { ["bin/tool"] = '#!/usr/bin/env bash\necho $1\n' } },
+	{ id = "shell/syntax", broke = "a script with no extension that does not parse", edits = { ["bin/tool"] = "#!/bin/sh\nif then fi\n" } },
 	{ id = "helm/lint", broke = "a chart with no version", edits = { ["chart/Chart.yaml"] = "apiVersion: v2\nname: demo\n" } },
 	{ id = "helm/template-tests", broke = "a template with no test", edits = { ["chart/templates/secret.yaml"] = CONFIGMAP } },
 	{ id = "helm/template-tests", broke = "no tests at all", edits = { ["chart/tests/configmap_test.yaml"] = false } },

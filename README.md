@@ -46,20 +46,26 @@ project has no README); the ritual turns the baseline green.
 ## The bar
 
 Profiles are detected from what is on disk: `Cargo.toml` for `cargo`, a root `go.mod` for `go`,
-any `*.sh` for `shell`, and any `Chart.yaml` up to three directories down for `helm` (a chart's own
+any `*.sh` or extensionless file whose shebang runs sh, bash, dash or ksh for `shell`, and any `Chart.yaml` up to three directories down for `helm` (a chart's own
 subcharts are judged with it). `profiles = { ... }` adds to the detected set; it never removes one.
 
 Two options describe the project rather than the bar:
 
 ```lua
 require("project-standards").check {
-  goos        = "linux",                                 -- vet a module that only builds there
-  shell_files = { "dev/entrypoint", "files/bin/*" },     -- scripts with no .sh, as paths or globs
+  goos        = "linux",                     -- vet a module that only builds there
+  shell_files = { "hooks/*.bash" },          -- scripts detection misses, as paths or globs
 }
 ```
 
-A `shell_files` entry that finds nothing fails `shell/syntax` and `shell/shellcheck`, so a renamed
-directory cannot quietly shrink what is checked.
+`go vet` only reads the files that build for the platform it runs on, so on a module with
+platform-specific code (`//go:build linux`) a run on a Mac passes without vetting them: set `goos`
+to the platform the module builds for.
+
+Shell scripts are found without help when they end in `.sh`, or have no extension and a shebang
+that runs sh, bash, dash or ksh. `shell_files` is for the rest, such as a `.bash` file. An entry
+that finds nothing fails `shell/syntax` and `shell/shellcheck`, so a renamed directory cannot
+quietly shrink what is checked.
 
 | Rule | Profile | Fails when |
 |---|---|---|

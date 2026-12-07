@@ -134,11 +134,49 @@ function M.charts(root)
 	return found
 end
 
---- The shell scripts to judge: every `*.sh` outside build output, plus what `configured` names
---- (paths, or globs for scripts with no extension). Returns the files, project-relative and sorted,
---- and the configured entries that found nothing.
+--- The shells a script may name in its shebang and ShellCheck can judge.
+local SHELLS = { sh = true, bash = true, dash = true, ksh = true }
+
+--- The shell a file's first line runs (`#!/bin/sh`, `#!/usr/bin/env bash`, `#!/usr/bin/env -S bash -e`),
+--- or nil.
+local function shebang_shell(text)
+	local line = (text or ""):match("^#!([^\n]*)")
+	if not line then
+		return nil
+	end
+	local words = {}
+	for w in line:gmatch("%S+") do
+		words[#words + 1] = w
+	end
+	local name = words[1] and words[1]:match("[^/]+$")
+	if name == "env" then
+		name = nil
+		for i = 2, #words do
+			if not words[i]:match("^%-") then
+				name = words[i]
+				break
+			end
+		end
+	end
+	return name and SHELLS[name] and name or nil
+end
+
+--- Every file in the project, project-relative. A walk of the tree rather than `git ls-files`:
+--- the check runs while prova collects tests, where no process may run.
+local function candidate_files(root)
+	local out = {}
+	for _, p in ipairs(fs.glob(root, "**/*")) do
+		out[#out + 1] = rel(root, p)
+	end
+	return out
+end
+
+--- The shell scripts to judge: every `*.sh`, and every file with no extension whose shebang runs
+--- sh, bash, dash or ksh, outside build output; plus what `configured` names (paths, or globs).
+--- Returns the files, project-relative and sorted, and the configured entries that found nothing.
 ---@return string[] files, string[] missing
 function M.shell_files(root, configured)
+	root = path.normalize(root)
 	local files, seen, missing = {}, {}, {}
 	local function add(p)
 		local r = rel(root, p)
@@ -147,8 +185,16 @@ function M.shell_files(root, configured)
 			files[#files + 1] = r
 		end
 	end
-	for _, p in ipairs(fs.glob(root, "**/*.sh")) do
-		add(p)
+	for _, r in ipairs(candidate_files(root)) do
+		local name = r:match("[^/]+$") or r
+		local p = path.join(root, r)
+		if is_source(r) then
+			if name:match("%.sh$") then
+				add(p)
+			elseif not name:find(".", 1, true) and shebang_shell(read_or_nil(p)) then
+				add(p)
+			end
+		end
 	end
 	for _, entry in ipairs(configured or {}) do
 		if entry:find(GLOB_CHARS) then

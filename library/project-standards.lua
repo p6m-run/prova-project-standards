@@ -13,7 +13,7 @@
 ---@field except table<string, string|standards.Waiver>?  # rule id -> reason, or a dated waiver
 ---@field profiles string[]?  # profiles to ADD to what is detected ("repo", "prova-suite", "cargo", "go", "shell", "helm")
 ---@field goos string?        # vet the Go module as this GOOS (a module that only builds there)
----@field shell_files string[]? # scripts with no .sh, as project-relative paths or globs; one that finds nothing fails
+---@field shell_files string[]? # scripts detection misses (it finds *.sh and shell shebangs), as paths or globs; one that finds nothing fails
 ---@field label string?       # the describe label (default "project standards")
 ---@field root string?        # the project to judge (default: the package running the check)
 ---@field today string?       # YYYY-MM-DD, for proving waivers; defaults to today (UTC)
@@ -80,7 +80,7 @@ function standards.project(root, opts) end
 ---@return string[]
 function standards.charts(root) end
 
---- Shell scripts to judge: every `*.sh` plus what `configured` names; and the entries that found nothing.
+--- Shell scripts to judge: every `*.sh`, every extensionless file with a sh/bash/dash/ksh shebang, plus what `configured` names; and the entries that found nothing.
 ---@param root string
 ---@param configured string[]?
 ---@return string[] files

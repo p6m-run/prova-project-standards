@@ -23,14 +23,15 @@
 --                 their committed floor, clippy gated at -D warnings, no blanket allows,
 --                 formatted
 --   go            a go.mod at the root: go vet clean, go.mod tidy, gofmt clean
---   shell         any *.sh, or the files `shell_files` names: every script parses and is
---                 shellcheck-clean at style
+--   shell         any *.sh, any extensionless file whose shebang runs sh, bash, dash or ksh, and
+--                 the files `shell_files` names: every script parses and is shellcheck-clean at
+--                 style
 --   helm          any Chart.yaml: helm lint clean, a unit test per template, the tests kept
 --                 out of the package, dependencies locked, packaged archives ignored
 --
 -- Two options describe the project rather than the bar: `goos` vets a module as that platform
--- (for code that only builds there), and `shell_files` names scripts with no `.sh`, as paths or
--- globs. A configured entry that finds nothing fails, so a renamed directory cannot quietly shrink
+-- (for code that only builds there), and `shell_files` names scripts detection misses, as paths
+-- or globs. A configured entry that finds nothing fails, so a renamed directory cannot quietly shrink
 -- what is checked.
 --
 -- The bar is calibrated to `prova init rust-project`: a fresh retrofit passes every rule except
